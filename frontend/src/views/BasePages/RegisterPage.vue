@@ -1,0 +1,340 @@
+<template>
+  <div class="register-page">
+    <div class="register-card">
+      <h1>Create account</h1>
+      <p class="subtitle">Join BezRab today</p>
+
+      <form @submit.prevent="register">
+        <div class="form-group">
+          <label>Name</label>
+          <input v-model="form.name" type="text" required />
+        </div>
+
+        <div class="form-group">
+          <label>Email</label>
+          <input v-model="form.email" type="email" required />
+        </div>
+
+        <div v-if="form.role === 'freelancer'">
+          <div class="form-group select-group">
+            <select v-model="form.university" required>
+              <option value="" disabled selected hidden>Select your university</option>
+              <optgroup v-for="group in univerData.univery" :key="group.mesto" :label="group.mesto">
+                <option v-for="uni in group.univer" :key="uni" :label="uni">
+                  {{ uni }}
+                </option>
+              </optgroup>
+            </select>
+
+            <select v-model="form.study_year" required>
+              <option value="" disabled selected hidden>Select your study year</option>
+              <option v-for="rok in univerData.rok" :key="rok" :label="rok">
+                {{ rok }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Password</label>
+          <input v-model="form.password" type="password" required />
+        </div>
+
+        <div class="form-group">
+          <label>Confirm password</label>
+          <input v-model="form.passwordConfirm" type="password" required />
+        </div>
+
+        <div class="form-group">
+          <label>Register as</label>
+          <div class="role-selector">
+            <button type="button" :class="{ active: form.role === 'user' }" @click="form.role = 'user'">
+              👤 Client
+            </button>
+
+            <button type="button" :class="{ active: form.role === 'freelancer' }" @click="form.role = 'freelancer'">
+              💼 Freelancer(Student)
+            </button>
+          </div>
+        </div>
+
+        <button type="submit">Register</button>
+      </form>
+
+      <p class="login-link">
+        Already have an account?
+        <RouterLink :to="{ name: 'login' }">Login</RouterLink>
+      </p>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { reactive } from 'vue'
+import { useRouter } from 'vue-router'
+import api from '../../services/axios'
+import { useNotificationStore } from '@/stores/notificationStore'
+import univerData from '@/data/univer.json'
+
+const router = useRouter()
+const notifications = useNotificationStore()
+
+const form = reactive({
+  name: '',
+  email: '',
+  password: '',
+  passwordConfirm: '',
+  role: 'user',
+  university: '',
+  study_year: '',
+})
+
+const register = async () => {
+  const cleanName = form.name.trim().replace(/\s+/g, ' ');
+
+  const nameWords = cleanName.split(' ');
+
+  if (nameWords.length < 2) {
+    notifications.warning('Please enter at least two words (First and Last name)');
+    return;
+  }
+
+  const finalName = nameWords
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+
+  if (form.password !== form.passwordConfirm) {
+    notifications.warning('Passwords do not match');
+    return;
+  }
+
+  try {
+    const response = await api.post('/register', {
+      name: finalName,
+      email: form.email,
+      password: form.password,
+      password_confirmation: form.passwordConfirm,
+      role: form.role,
+      university: form.university,
+      study_year: form.study_year,
+    })
+    localStorage.setItem('access_token', response.data.access_token);
+
+    router.push('/verify-email?email=' + encodeURIComponent(form.email))
+  } catch (error) {
+    if (error.response?.status === 422) {
+      const errors = error.response.data.errors || {};
+      const messages = Object.values(errors).flat().join('\n');
+      notifications.error(messages || 'Validation failed');
+    } else if (error.response?.status === 500) {
+      notifications.error('Server error. Please try again later.');
+      console.error(error.response.data);
+    } else {
+      notifications.error('Registration failed. Check connection.');
+    }
+  }
+}
+</script>
+
+<style scoped>
+.register-page {
+  min-height: calc(100vh - 160px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 40px 20px;
+}
+
+.register-card {
+  width: 100%;
+  max-width: 420px;
+  background: #f3efff;
+  padding: 32px;
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+}
+
+h1 {
+  margin-bottom: 8px;
+  font-size: 26px;
+  text-align: center;
+}
+
+.subtitle {
+  text-align: center;
+  color: #777;
+  margin-bottom: 24px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 16px;
+}
+
+label {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+  font-size: 14px;
+}
+
+input:focus,
+select:focus {
+  outline: none;
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.2);
+}
+
+select {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+  font-size: 14px;
+  background: white;
+}
+
+optgroup {
+  font-weight: 600;
+  color: #5b4b8a;
+  background: #f7f5ff;
+  border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+
+option {
+  color: #2f2f2f;
+}
+
+option.optgroup-separator {
+  color: #cbd5f5;
+}
+
+.select-group {
+  gap: 12px;
+}
+
+.select-group select+select {
+  margin-top: 12px;
+}
+
+button {
+  width: 100%;
+  padding: 12px;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #5D3A9B, #7c3aed);
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+button:hover {
+  opacity: 0.9;
+}
+
+.login-link {
+  color: linear-gradient(135deg, #5D3A9B, #7c3aed);
+  margin-top: 20px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.role-selector {
+  display: flex;
+  gap: 12px;
+}
+
+.role-selector button {
+  flex: 1;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #ddd;
+  background: white;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s ease;
+}
+
+.role-selector button.active {
+  background: linear-gradient(135deg, #5D3A9B, #7c3aed);
+  color: white;
+  border-color: linear-gradient(135deg, #5D3A9B, #7c3aed);
+}
+
+.role-selector button:hover {
+  border-color: linear-gradient(135deg, #5D3A9B, #7c3aed);
+}
+
+@media (prefers-color-scheme: dark) {
+  .register-page {
+    background: #13111f;
+  }
+
+  .register-card {
+    background: #2a2540;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  }
+
+  h1 {
+    color: #f0eeff;
+  }
+
+  .subtitle {
+    color: #7a74a0;
+  }
+
+  label {
+    color: #c5bfde;
+  }
+
+  input {
+    background: #1e1b2e;
+    border-color: #3a3260;
+    color: #d4cef0;
+  }
+
+  input::placeholder {
+    color: #7a74a0;
+  }
+
+  select {
+    background: #1e1b2e;
+    border-color: #3a3260;
+    color: #d4cef0;
+  }
+
+  optgroup {
+    background: #1e1b2e;
+    color: #a48fd8;
+  }
+
+  option {
+    background: #1e1b2e;
+    color: #d4cef0;
+  }
+
+  .role-selector button {
+    background: #1e1b2e;
+    border-color: #3a3260;
+    color: #c5bfde;
+  }
+
+  .role-selector button.active {
+    background: linear-gradient(135deg, #7b65c0, #9478d8);
+    color: #f0eeff;
+    border-color: transparent;
+  }
+
+  .login-link {
+    color: #7a74a0;
+  }
+}
+</style>

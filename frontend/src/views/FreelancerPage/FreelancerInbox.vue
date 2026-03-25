@@ -1,0 +1,386 @@
+<template>
+  <div class="profile-layout">
+    <SidebarMenu v-if="user" :userName="user.name" />
+    <div class="inbox-page">
+      <div class="inbox-header">
+        <div>
+          <h1>Inbox
+            <span class="unread-badge" v-if="unreadCount > 0">{{ unreadCount }}</span>
+          </h1>
+          <p class="subtitle">Messages from clients and project updates</p>
+        </div>
+        <button class="mark-all-btn" v-if="unreadCount > 0" @click="markAllAsRead">
+          Mark all as read
+        </button>
+      </div>
+      <div v-if="notifications.length" class="list">
+        <div class="notification" v-for="note in notifications" :key="note.id" :class="{ unread: !note.is_read }"
+          @click="handleNotificationClick(note)">
+          <div class="left">
+            <span v-if="!note.is_read" class="dot"></span>
+          </div>
+
+          <div class="content">
+            <p class="title">{{ note.title }}</p>
+            <p class="body">{{ note.body }}</p>
+          </div>
+
+          <div class="time">
+            {{ formatDate(note.created_at) }}
+          </div>
+
+          <button class="mark-read" v-if="!note.is_read" @click.stop="markAsRead(note)">
+            Mark as read
+          </button>
+        </div>
+      </div>
+
+      <p v-else class="empty">Inbox is empty</p>
+
+      <AppPagination v-model="currentPage" :totalPages="totalPages" mode="simple" />
+    </div>
+  </div>
+</template>
+
+<script>
+import api from '@/services/axios'
+import SidebarMenu from '@/components/FreelancerPageMenu/SidebarMenu.vue'
+import AppPagination from '@/components/UI/AppPagination.vue';
+
+export default {
+  name: 'FreelancerInbox',
+
+  components: {
+    SidebarMenu,
+    AppPagination
+  },
+
+  data() {
+    return {
+      notifications: [],
+      user: null,
+      currentPage: 1,
+      totalPages: 1,
+      pageSize: 10,
+      unreadCount: 0,
+    }
+  },
+
+  async mounted() {
+    await this.loadUser()
+    this.loadNotifications()
+  },
+
+  methods: {
+    async loadUser() {
+      try {
+        const res = await api.get('/me', {
+          headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}` },
+        })
+        this.user = res.data
+      } catch (e) {
+        console.error('Failed to load user', e)
+      }
+    },
+
+    async loadNotifications() {
+      try {
+        const [notifRes, countRes] = await Promise.all([
+          api.get('/notifications', {
+            params: { page: this.currentPage, per_page: this.pageSize },
+          }),
+          api.get('/notifications/unread-count')
+        ])
+        this.notifications = notifRes.data?.data || []
+        this.totalPages = notifRes.data?.meta?.last_page || 1
+        this.unreadCount = countRes.data?.count || 0
+      } catch (e) {
+        console.error('Failed to load freelancer inbox', e)
+      }
+    },
+    
+    async markAsRead(note) {
+      try {
+        await api.post(`/notifications/${note.id}/read`)
+        note.is_read = true
+        this.unreadCount = Math.max(0, this.unreadCount - 1)
+      } catch (e) {
+        console.error('Failed to mark notification as read', e)
+      }
+    },
+
+    async markAllAsRead() {
+      try {
+        await api.post('/notifications/read-all')
+        this.notifications.forEach(n => (n.is_read = true))
+        this.unreadCount = 0
+      } catch (e) {
+        console.error('Failed to mark all notifications as read', e)
+      }
+    },
+
+    async handleNotificationClick(note) {
+      if (!note.is_read) {
+        await this.markAsRead(note)
+      }
+      if (note.type === 'support_response') {
+        this.$router.push(`/support-answer/${note.related_id}`)
+      } else if (note.type === 'admin_warning') {
+        this.$router.push(`/report-answer/${note.related_id}`)
+      }
+    },
+
+    formatDate(date) {
+      return new Date(date).toLocaleString()
+    },
+  },
+
+  watch: {
+    currentPage() {
+      this.loadNotifications()
+    },
+  },
+}
+</script>
+
+<style scoped>
+.unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #5b3df5;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.inbox-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 30px;
+}
+
+.mark-all-btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #5b3df5;
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.mark-all-btn:hover {
+  opacity: 0.9;
+}
+
+.profile-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.inbox-page {
+  max-width: 900px;
+  padding: 40px 24px;
+}
+
+.subtitle {
+  color: #666;
+  margin-bottom: 30px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notification {
+  display: grid;
+  grid-template-columns: 20px 1fr auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: #f9f9f9;
+  transition: background 0.2s;
+}
+
+.notification:hover {
+  background: #f0f0f0;
+}
+
+.notification.unread {
+  background: #eef6ff;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  background: #22c55e;
+  border-radius: 50%;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.body {
+  font-size: 14px;
+  color: #555;
+}
+
+.time {
+  font-size: 12px;
+  color: #999;
+  white-space: nowrap;
+}
+
+.empty {
+  color: #777;
+  text-align: center;
+  margin-top: 60px;
+}
+
+.mark-read {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: #5b3df5;
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: normal;
+  text-align: center;
+}
+
+.mark-read:hover {
+  opacity: 0.9;
+}
+
+@media (max-width: 768px) {
+  .profile-layout {
+    flex-direction: column;
+  }
+
+  .inbox-page {
+    padding: 20px 16px;
+  }
+
+  .notification {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 16px;
+  }
+
+  .notification .left,
+  .notification .time,
+  .notification .mark-read {
+    align-self: flex-end;
+  }
+
+  .content {
+    width: 100%;
+    flex: none;
+  }
+
+  .title {
+    font-size: 14px;
+    margin-bottom: 2px;
+  }
+
+  .body {
+    font-size: 13px;
+    color: #555;
+  }
+
+  .time {
+    font-size: 11px;
+    color: #888;
+    margin-top: 4px;
+  }
+
+  .mark-read {
+    font-size: 11px;
+    padding: 6px 12px;
+    min-width: auto;
+    align-self: flex-end;
+    margin-top: 4px;
+  }
+
+  .pagination {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .pagination button {
+    width: 100%;
+  }
+
+  .subtitle {
+    font-size: 14px;
+    margin-bottom: 20px;
+  }
+
+  .empty {
+    font-size: 14px;
+    margin-top: 40px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .inbox-page h1 {
+    color: #f0eeff;
+  }
+
+  .subtitle {
+    color: #7a74a0;
+  }
+
+  .notification {
+    background: #1e1b2e;
+  }
+
+  .notification:hover {
+    background: #2a2540;
+  }
+
+  .notification.unread {
+    background: #221e38;
+  }
+
+  .title {
+    color: #f0eeff;
+  }
+
+  .body {
+    color: #a09ac0;
+  }
+
+  .time {
+    color: #7a74a0;
+  }
+
+  .mark-read {
+    background: #7b65c0;
+  }
+
+  .empty {
+    color: #7a74a0;
+  }
+}
+</style>

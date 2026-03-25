@@ -1,0 +1,679 @@
+<template>
+  <div class="profile-layout">
+    <SidebarMenu v-if="user" :userName="user.name" />
+
+    <div class="profile-page">
+      <div class="profile-card" v-if="user">
+        <h1>PROFILE</h1>
+
+        <div class="profile-content">
+          <!-- LEFT -->
+          <div class="left">
+            <div class="avatar">
+              <img v-if="profile.avatar_url" :src="profile.avatar_url" alt="Avatar" class="avatar-img" />
+            </div>
+
+            <div class="name-row">
+              <h2>{{ user.name }}</h2>
+              <span class="plan-badge">{{ planLabel }} Plan</span>
+            </div>
+
+            <p v-if="profile.about" class="about">
+              {{ profile.about }}
+            </p>
+            <section class="portfolio" v-if="profile.portfolio_links?.length">
+              <h2>PORTFOLIO</h2>
+              <div class="portfolio-links">
+                <a v-for="link in profile.portfolio_links" :key="link" :href="link" target="_blank"
+                  class="portfolio-link">
+                  🔗 {{ link }}
+                </a>
+              </div>
+            </section>
+            <div class="skills" v-if="profile.skills?.length">
+              <span v-for="skill in profile.skills" :key="skill">
+                {{ skill }}
+              </span>
+            </div>
+            <div class="score">
+              <FreelancerScoreWidget />
+            </div>
+          </div>
+
+          <!-- RIGHT -->
+          <div class="right">
+            <button class="edit-btn" @click="editProfile">Edit Profile</button>
+            <button class="inbox-btn" @click="goToInbox">
+              Inbox
+              <span v-if="hasUnread" class="inbox-dot"></span>
+            </button>
+
+            <p><strong>Specialization:</strong> {{ user.role }}</p>
+            <p><strong>Rating:</strong> ⭐ {{ profile.rating }} ({{ profile.reviews }})</p>
+            <p><strong>Location:</strong> 📍 {{ profile.location }}</p>
+            <p v-if="user.university"><strong>University:</strong> 🎓 {{ user.university }}</p>
+            <p v-if="user.study_year"><strong>Study year:</strong> {{ user.study_year }}</p>
+            <p><strong>Completed projects:</strong> {{ profile.completed_projects }}</p>
+            <p><strong>Proposals:</strong> {{ profile.proposals }}</p>
+            <p>
+              <strong>Member since:</strong>
+              {{ new Date(profile.created_at).getFullYear() }}
+            </p>
+          </div>
+        </div>
+
+        <!-- CERTIFICATES -->
+        <section class="certificates" v-if="certificateUrls.length">
+          <h2>CERTIFICATES</h2>
+          <CertificateSlider :certificates="certificateUrls" @open="selectedCertificate = $event" />
+        </section>
+
+        <!-- REVIEWS -->
+        <section class="reviews">
+          <h2>Reviews</h2>
+
+          <div class="reviews-box">
+            <div class="review-item" v-for="review in reviews" :key="review.id">
+              <div class="review-header">
+                <img :src="review.avatar || '/default-avatar.png'" class="avatar small" style="object-fit:cover" />
+                <p>{{ review.name }} ⭐ {{ review.rating }}</p>
+              </div>
+
+              <div class="review-content">
+                <p>{{ review.comment }}</p>
+                <p style="color:#888; font-size:12px">{{ formatDate(review.created_at) }}</p>
+              </div>
+            </div>
+            <AppPagination v-model="reviewsPage" :totalPages="reviewsTotalPages" mode="simple" />
+            <p v-if="!reviews.length" style="color:#888">No reviews yet</p>
+          </div>
+        </section>
+      </div>
+
+      <div v-else class="loading">Loading profile...</div>
+    </div>
+    <div v-if="selectedCertificate" class="cert-modal" @click.self="selectedCertificate = null">
+      <button class="cert-modal-close" @click="selectedCertificate = null">×</button>
+      <img :src="selectedCertificate" alt="Certificate preview" />
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, computed, onActivated, onBeforeUnmount, watch } from 'vue'
+import api from '../../services/axios'
+import { useRouter } from 'vue-router'
+import SidebarMenu from '@/components/FreelancerPageMenu/SidebarMenu.vue'
+import { useNotificationStore } from '@/stores/notificationStore'
+import CertificateSlider from '@/components/FreelancerPageMenu/CertificateSlider.vue'
+import AppPagination from '@/components/UI/AppPagination.vue'
+import FreelancerScoreWidget from '@/components/FreelancerPageMenu/FreelancerScoreWidget.vue'
+
+const user = ref(null)
+const profile = ref({})
+const router = useRouter()
+const toast = useNotificationStore()
+const notifications = ref([])
+const hasUnread = ref(false)
+const reviews = ref([])
+const goToInbox = () => router.push('/freelancer/inbox')
+const reviewsPage = ref(1)
+const reviewsTotalPages = ref(1)
+
+const planLabel = computed(() => {
+  const plan = user.value?.plan
+  if (!plan) return 'Free'
+  const label = String(plan).toLowerCase()
+  return label.charAt(0).toUpperCase() + label.slice(1)
+})
+
+const loadReviews = async (page = 1) => {
+  try {
+    const res = await api.get(`/reviews/${user.value.id}`, {
+      params: { page, per_page: 3 }
+    })
+    reviews.value = res.data.data || []
+    reviewsTotalPages.value = res.data.meta?.last_page || 1
+  } catch (e) {
+    console.error(e)
+  }
+}
+
+const loadProfile = async () => {
+  const token = localStorage.getItem('access_token')
+  if (!token) {
+    router.push('/login')
+    return
+  }
+
+  const config = {
+    headers: { Authorization: `Bearer ${token}` }
+  }
+
+  try {
+    const [userRes, profileRes, notifRes] = await Promise.all([
+      api.get('/me', config),
+      api.get('/freelancer/profile', config),
+      api.get('/notifications/unread-count', config)
+    ])
+    user.value = userRes.data
+    if (user.value.blocked) {
+      toast.error('Your account is blocked.')
+      router.push('/blocked')
+      return
+    }
+    profile.value = profileRes.data || {}
+    const list = notifRes.data?.data || notifRes.data || []
+    notifications.value = Array.isArray(list) ? list : []
+    hasUnread.value = (notifRes.data?.count || 0) > 0
+
+    await loadReviews()
+
+  } catch (error) {
+    console.error('Data loading error:', error)
+    if (error.response?.status === 401) {
+      toast.error('Session expired. Please login again.')
+      router.push('/login')
+    } else {
+      toast.error('Failed to load profile data')
+    }
+  }
+}
+
+const handlePageShow = (event) => {
+  if (event?.persisted) {
+    window.location.reload()
+    return
+  }
+  loadProfile()
+}
+
+const handleVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    loadProfile()
+  }
+}
+
+onMounted(() => {
+  loadProfile()
+  window.addEventListener('pageshow', handlePageShow)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onActivated(() => {
+  loadProfile()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', handlePageShow)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+
+const certificateUrls = computed(() => profile.value?.certificate_urls || [])
+
+const selectedCertificate = ref(null)
+
+const formatDate = (date) => {
+  if (!date) return '—'
+  return new Date(date).toLocaleDateString('en-US', { year: 'numeric', month: 'long' })
+}
+
+const editProfile = () => router.push('/edit-profile')
+
+watch(reviewsPage, (page) => loadReviews(page))
+
+</script>
+
+<style scoped>
+.inbox-btn {
+  padding: 10px 24px;
+  background: white;
+  color: #5b4b8a;
+  border: 2px solid #5b4b8a;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: 0.2s;
+  margin-left: 12px;
+}
+
+.portfolio {
+  margin-top: 40px;
+}
+
+.portfolio-links {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.portfolio-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: white;
+  border-radius: 12px;
+  color: #5b4b8a;
+  text-decoration: none;
+  font-size: 14px;
+  word-break: break-all;
+  transition: background 0.2s;
+}
+
+.portfolio-link:hover {
+  background: #ede9fe;
+}
+
+.score {
+  margin-top: 10px;
+}
+
+.inbox-btn:hover {
+  background: #5b4b8a;
+  color: white;
+}
+
+.inbox-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: #ef4444;
+  border-radius: 50%;
+  margin-left: 8px;
+  vertical-align: middle;
+  pointer-events: none;
+}
+
+.profile-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.profile-page {
+  flex: 1;
+  padding: 40px;
+  background: #f7f6ff;
+}
+
+.avatar-img {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.edit-btn {
+  margin-top: 16px;
+  margin-bottom: 10px;
+  padding: 10px 24px;
+  background: white;
+  color: #5b4b8a;
+  border: 2px solid #5b4b8a;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: 0.2s;
+}
+
+.edit-btn:hover {
+  background: #5b4b8a;
+  color: white;
+}
+
+.profile-page {
+  min-height: calc(100vh - 160px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 40px 20px;
+  background: #f7f6ff;
+}
+
+.profile-card {
+  width: 100%;
+  max-width: 900px;
+  background: #e6e0ff;
+  padding: 32px;
+  border-radius: 24px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  animation: fadeIn 0.5s ease-in-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+h1 {
+  font-size: 28px;
+  font-weight: bold;
+  margin-bottom: 24px;
+  text-align: left;
+}
+
+.profile-content {
+  display: flex;
+  gap: 40px;
+}
+
+.left,
+.right {
+  flex: 1;
+}
+
+.avatar {
+  width: 100px;
+  height: 100px;
+  background: #ccc;
+  border-radius: 50%;
+  margin-bottom: 16px;
+}
+
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+h2 {
+  font-size: 22px;
+  margin-bottom: 0;
+}
+
+.plan-badge {
+  background: #5b4b8a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.about {
+  background: white;
+  padding: 12px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.skills span {
+  background: white;
+  padding: 6px 12px;
+  border-radius: 12px;
+  margin: 4px 4px 0 0;
+  display: inline-block;
+  font-size: 14px;
+}
+
+.cert-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+.cert-modal img {
+  max-width: 90vw;
+  max-height: 90vh;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+}
+
+.cert-modal-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.9);
+  color: #2b2b2b;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.right p {
+  margin-bottom: 12px;
+  font-size: 16px;
+}
+
+.loading {
+  font-size: 16px;
+  color: #777;
+  text-align: center;
+}
+
+.reviews {
+  margin-top: 60px;
+}
+
+.reviews-box {
+  background: white;
+  border-radius: 20px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.review-item {
+  background: #fff;
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+
+.review-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.avatar.small {
+  width: 40px;
+  height: 40px;
+  background: #ccc;
+  border-radius: 50%;
+}
+
+.review-content p {
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+@media (max-width: 900px) {
+  .profile-content {
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .profile-card {
+    padding: 24px;
+  }
+
+  .profile-page {
+    padding: 24px 16px;
+  }
+}
+
+
+@media (max-width: 600px) {
+  .profile-layout {
+    flex-direction: column;
+  }
+
+  .profile-page {
+    padding: 16px 12px;
+    align-items: flex-start;
+  }
+
+  .profile-card {
+    border-radius: 16px;
+    padding: 20px;
+  }
+
+  h1 {
+    font-size: 22px;
+    text-align: center;
+  }
+
+  .name-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  h2 {
+    font-size: 18px;
+  }
+
+  .right p {
+    font-size: 14px;
+  }
+
+  .about {
+    font-size: 13px;
+  }
+
+  .skills span {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+
+  .cert-window {
+    width: 100%;
+  }
+
+  .cert-card {
+    min-width: 180px;
+    height: 120px;
+  }
+
+
+  .reviews-box {
+    max-height: 200px;
+  }
+
+  .review-item {
+    padding: 12px;
+  }
+
+  .review-content p {
+    font-size: 13px;
+  }
+
+  .edit-btn,
+  .inbox-btn {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+
+  .profile-page {
+    background: #1a1825;
+  }
+
+  .profile-card {
+    background: #2a2540;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  }
+
+  h1,
+  h2 {
+    color: #f0eeff;
+  }
+
+  .right p {
+    color: #d4cef0;
+  }
+
+  .about {
+    background: #1e1b30;
+    color: #c5bfde;
+  }
+
+  .skills span {
+    background: #1e1b30;
+    color: #c5bfde;
+  }
+
+  .edit-btn,
+  .inbox-btn {
+    background: #2a2540;
+    color: #a48fd8;
+    border-color: #7b65c0;
+  }
+
+  .edit-btn:hover,
+  .inbox-btn:hover {
+    background: #7b65c0;
+    color: #f0eeff;
+    border-color: #7b65c0;
+  }
+
+  .plan-badge {
+    background: #7b65c0;
+  }
+
+  .reviews-box {
+    background: #1e1b30;
+  }
+
+  .review-item {
+    background: #252038;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  }
+
+  .review-header p {
+    color: #d4cef0;
+  }
+
+  .review-content p {
+    color: #c5bfde;
+  }
+
+  .loading {
+    color: #9d96c0;
+  }
+
+  .cert-modal-close {
+    background: rgba(40, 36, 60, 0.9);
+    color: #f0eeff;
+  }
+
+  .inbox-dot {
+    background: #ef4444;
+  }
+
+  .portfolio-link {
+    background: #1e1b30;
+    color: #a48fd8;
+  }
+
+  .portfolio-link:hover {
+    background: #2a2540;
+  }
+
+  .portfolio h2 {
+    color: #f0eeff;
+  }
+}
+</style>

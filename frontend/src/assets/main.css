@@ -1,0 +1,20 @@
+@import '@/assets/base.css';
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  font-weight: normal;
+  background: radial-gradient(circle at top, #f4f2ff 0%, #ffffff 60%);
+}
+
+@media (prefers-color-scheme: dark) {
+  #app {
+    background: #13111f;
+  }
+}
+
+a {
+  text-decoration: none;
+  color: #5D3A9B;
+  transition: 0.4s;
+}
