@@ -14,6 +14,7 @@ class FreelancerListController extends Controller
     {
         $search = request()->string('search')->trim()->value();
         $category = request()->string('category')->trim()->value();
+        $page = max((int) request()->input('page', 1), 1);
         $perPage = (int) request()->input('per_page', 8);
         $perPage = $perPage > 0 ? min($perPage, 50) : 8;
 
@@ -46,9 +47,13 @@ class FreelancerListController extends Controller
             ELSE 3
             END) ASC");
 
-        $paginated = $query->paginate($perPage);
+        $users = $query->get();
 
-        $freelancers = $paginated->getCollection()->map(function ($user) {
+        $planTier = static function ($plan) {
+            return in_array(strtolower((string) $plan), ['premium', 'pro'], true) ? 0 : 1;
+        };
+
+        $sortedFreelancers = $users->map(function ($user) {
             $profile = $user->freelancerProfile;
             $certificates = $user->freelancerProfile->certificates ?? [];
             if (!is_array($certificates)) {
@@ -76,15 +81,27 @@ class FreelancerListController extends Controller
                     return Storage::url($certificate);
                 }, $certificates)),
             ];
-        })->sortByDesc('score')->values();
+        })->sort(function ($a, $b) use ($planTier) {
+            $tierCompare = $planTier($a['plan']) <=> $planTier($b['plan']);
+            if ($tierCompare !== 0) {
+                return $tierCompare;
+            }
+
+            return ($b['score'] ?? 0) <=> ($a['score'] ?? 0);
+        })->values();
+
+        $total = $sortedFreelancers->count();
+        $lastPage = max((int) ceil($total / $perPage), 1);
+        $currentPage = min($page, $lastPage);
+        $freelancers = $sortedFreelancers->forPage($currentPage, $perPage)->values();
 
         return response()->json([
             'data' => $freelancers,
             'meta' => [
-                'current_page' => $paginated->currentPage(),
-                'last_page' => $paginated->lastPage(),
-                'per_page' => $paginated->perPage(),
-                'total' => $paginated->total(),
+                'current_page' => $currentPage,
+                'last_page' => $lastPage,
+                'per_page' => $perPage,
+                'total' => $total,
             ],
         ]);
     }
@@ -108,7 +125,7 @@ class FreelancerListController extends Controller
 
         $reviewCount = $user->reviews_count ?? 0;
         $rating = round($user->reviews_avg_rating ?? 0, 1);
-        
+
         return response()->json([
             'id'               => $user->id,
             'name'             => $user->name,
